@@ -1,0 +1,38 @@
+# Docker Compose: обучение (batch) → API, с общим volume для model.pkl.
+#
+# Ключи S3 НЕ хранятся в этом файле: они передаются извне через переменные
+# окружения (или .env, который в .gitignore). Если ключи не заданы, контейнер
+# train завершится с кодом 1 и понятным сообщением, а api не запустится.
+#
+# Запуск:
+#   export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+#   docker compose up --build
+#
+# Проверка:
+#   curl -X POST http://localhost:8000/predict -H "Content-Type: application/json" \
+#        -d '{"latitude":51.5111,"longitude":-0.1983,"accommodates":2,"bathrooms":1, ...}'
+
+services:
+  train:
+    build:
+      context: .
+      dockerfile: Dockerfile.train
+    image: airbnb-price-train:latest
+    container_name: airbnb-price-train
+    environment:
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-https://storage.yandexcloud.net}
+      S3_REGION: ${S3_REGION:-ru-central1}
+      S3_BUCKET: ${S3_BUCKET:-mlops26-course-bucket}
+      S3_KEY: ${S3_KEY:-prepared/listings.csv}
+      MODEL_PATH: /app/models/model.pkl
+      METADATA_PATH: /app/models/model_metadata.json
+    volumes:
+      # Именованный volume с артефактами: общий для train и api.
+      - model-volume:/app/models
+    restart: "no"
+
+volumes:
+  model-volume:
+    name: airbnb-price-model-volume
