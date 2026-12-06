@@ -1,0 +1,32 @@
+# Образ обучения: читает данные из S3, обучает Pipeline и пишет model.pkl в volume.
+# Контейнер выполняет весь процесс и завершается (Jupyter внутри не запускается).
+FROM python:3.12-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MPLBACKEND=Agg
+
+WORKDIR /app
+
+# Зависимости отдельным слоем: пересобираются только при изменении requirements.
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Исходный код проекта.
+COPY airbnb_price/ ./airbnb_price/
+
+# Каталог артефактов монтируется как volume (см. compose.yaml).
+ENV MODEL_PATH=/app/models/model.pkl \
+    METADATA_PATH=/app/models/model_metadata.json
+RUN mkdir -p /app/models
+
+# Непривилегированный пользователь.
+RUN useradd --create-home --uid 1000 appuser \
+    && chown -R appuser:appuser /app
+USER appuser
+
+# Точка входа: полный цикл обучения. Код выхода 0 — успех.
+ENTRYPOINT ["python", "-m", "airbnb_price.train"]
+CMD ["--model-path", "/app/models/model.pkl", "--metadata-path", "/app/models/model_metadata.json"]
