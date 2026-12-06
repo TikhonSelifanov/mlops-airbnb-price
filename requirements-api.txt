@@ -1,0 +1,7 @@
+# Зависимости API (образ api): только инференс, без boto3 и обучения.
+fastapi==0.165.2
+numpy==2.4.6
+pandas==3.0.3
+pydantic==2.14.4
+scikit-learn==1.8.0
+uvicorn[standard]==0.51.0

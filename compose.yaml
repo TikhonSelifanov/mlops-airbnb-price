@@ -33,6 +33,27 @@ services:
       - model-volume:/app/models
     restart: "no"
 
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    image: airbnb-price-api:latest
+    container_name: airbnb-price-api
+    environment:
+      MODEL_PATH: /app/models/model.pkl
+      METADATA_PATH: /app/models/model_metadata.json
+      API_PORT: 8000
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      # Тот же volume, только для чтения: API не может испортить модель.
+      - model-volume:/app/models:ro
+    depends_on:
+      train:
+        # API стартует только после успешного (код 0) завершения обучения.
+        condition: service_completed_successfully
+    restart: unless-stopped
+
 volumes:
   model-volume:
     name: airbnb-price-model-volume
