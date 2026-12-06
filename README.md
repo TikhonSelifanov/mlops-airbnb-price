@@ -72,3 +72,41 @@ $env:AWS_SECRET_ACCESS_KEY="<ваш секрет>"
 Для локального запуска ноутбуков допускается gitignored-файл `secretkeys.py` с переменными
 `KEY_ID` и `ACCESS_KEY` (как в семинарском ноутбуке). В Docker он не попадает — там
 используются только переменные окружения.
+
+## Структура проекта
+
+```
+.
+├── 01_training.ipynb          # обучение модели: EDA, разбиение, сравнение моделей, метрики
+├── 02_pipeline.ipynb          # sklearn Pipeline, сохранение и загрузка model.pkl
+├── airbnb_price/              # переиспользуемый код (ноутбуки и контейнеры используют один и тот же)
+│   ├── config.py              # пути, параметры S3, схема признаков
+│   ├── data.py                # чтение из S3 через boto3 + fallback на локальный CSV
+│   ├── features.py            # ColumnTransformer + модель, сборка Pipeline
+│   ├── model.py               # обучение, метрики, pickle save/load
+│   ├── train.py               # скрипт обучения (entrypoint контейнера train)
+│   ├── api.py                 # FastAPI-приложение (контейнер api)
+│   └── serve.py               # запуск uvicorn
+├── tests/                     # pytest: данные, пайплайн, сохранение модели, API
+├── Dockerfile.train           # образ обучения
+├── Dockerfile.api             # образ инференса
+├── compose.yaml               # сервисы train → api, общий volume
+├── requirements.txt           # зависимости обучения
+├── requirements-api.txt       # зависимости API
+├── requirements-dev.txt       # зависимости для ноутбуков и тестов
+├── pytest.ini                 # настройки pytest
+├── .dockerignore              # что не попадает в Docker-образы
+├── .env.example               # шаблон переменных окружения
+└── .gitignore
+```
+
+Артефакты (`artifacts/`, `data/`, `model.pkl`) создаются при запуске и в Git не хранятся.
+
+## Быстрый старт
+
+```bash
+docker compose up --build
+```
+
+Сервис `train` читает данные из S3, обучает Pipeline и сохраняет `model.pkl`
+в volume `airbnb-price-model-volume`. API добавляется в следующей части.
