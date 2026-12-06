@@ -1,0 +1,66 @@
+# --- Секреты ---------------------------------------------------------------
+secretkeys.py
+.env
+.env.*
+!.env.example
+
+# --- Учебные материалы (не часть проекта) ----------------------------------
+*.pdf
+01_read_data.ipynb
+
+# --- Данные и артефакты ----------------------------------------------------
+data/
+!data/.gitkeep
+artifacts/
+models/
+*.pkl
+*.joblib
+model_metadata.json
+mlruns/
+mlartifacts/
+
+# --- Python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# --- Окружения -------------------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+.python-version
+poetry.lock
+uv.lock
+
+# --- Тесты, кэш, инструменты ----------------------------------------------
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# --- Jupyter ---------------------------------------------------------------
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+.virtual_documents/
+
+# --- IDE и ОС --------------------------------------------------------------
+.vscode/
+.idea/
+desktop.ini
+Thumbs.db
+.DS_Store
+*.swp
+
+# --- Логи ------------------------------------------------------------------
+*.log
+logs/

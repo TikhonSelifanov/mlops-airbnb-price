@@ -1,0 +1,33 @@
+# Контекст сборки Docker-образов: лишнее и секреты в образ не попадают.
+.git
+.gitignore
+.github
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+
+# Данные и артефакты монтируются/читаются извне, в образ не копируются.
+data
+artifacts
+models
+*.pkl
+*.joblib
+mlruns
+mlartifacts
+
+# Ноутбуки и документация не нужны для работы контейнеров.
+*.ipynb
+.ipynb_checkpoints
+*.pdf
+README.md
+docs
+
+# Секреты.
+secretkeys.py
+.env
+.env.*
+!.env.example
