@@ -68,6 +68,55 @@ def resolve_path(cli_path: str | None = None) -> Path:
     return Path(from_env) if from_env else DEFAULT_PREDICTIONS_PATH
 
 
+def price_bounds(frame: pd.DataFrame) -> tuple[int, int] | None:
+    """Границы ползунка цены.
+
+    Returns:
+        Пару целых (низ, верх) либо ``None``, если в данных нет ни одного
+        числового предсказания — тогда ползунок показывать не из чего.
+    """
+    prices = pd.to_numeric(frame[PRICE_COLUMN], errors="coerce").dropna()
+    if prices.empty:
+        return None
+    # Округление наружу: int() усекает, и тогда крайнее объявление с копейками
+    # выпадало бы из ползунка, выставленного на весь диапазон.
+    low = int(np.floor(prices.min()))
+    high = int(np.ceil(prices.max()))
+    if high <= low:
+        # Streamlit требует min_value < max_value; у одной цены диапазона нет.
+        return None
+    return low, high
+
+
+def sample_counts(frame: pd.DataFrame) -> dict[str, int]:
+    """Число объявлений по каждой известной выборке (0, если её нет в файле)."""
+    counts = frame[SAMPLE_COLUMN].value_counts()
+    return {sample: int(counts.get(sample, 0)) for sample in SAMPLE_LABELS}
+
+
+def chart_clip(frame: pd.DataFrame) -> tuple[float, float] | None:
+    """Границы шкалы гистограммы: 1–99 перцентили предсказанной цены.
+
+    Обрезка касается только оси X графика: несколько объявлений дороже
+    10 000 £ иначе сжимают основную массу в неразличимую полосу. Из выборки
+    эти строки не выбрасываются — метрики и таблицы считаются по всем.
+
+    Returns:
+        Пару (низ, верх) для шкалы. Диапазон всегда непустой: если у всех
+        объявлений одна цена, шкала расширяется на один шаг биннинга.
+    """
+    prices = frame[PRICE_COLUMN].dropna()
+    if prices.empty:
+        return None
+    low = float(prices.quantile(Q_LOW))
+    high = float(prices.quantile(Q_HIGH))
+    if high <= low:
+        # Одна и та же цена у всех объявлений — расширяем шкалу на шаг,
+        # иначе домен оси вырождается в точку.
+        return low - BIN_STEP / 2, high + BIN_STEP / 2
+    return low, high
+
+
 def describe(frame: pd.DataFrame) -> pd.DataFrame:
     """Сводная таблица по выборкам: сколько объявлений и статистики цены."""
     rows = []
@@ -354,6 +403,14 @@ def main() -> None:
         )
         st.stop()
 
+    if frame.empty or frame[PRICE_COLUMN].isna().all():
+        st.warning(
+            "В CSV нет ни одного предсказания — строить графики не из чего. "
+            "Пересоздайте файл командой из блока выше."
+        )
+        st.code(GENERATE_COMMAND, language="bash")
+        st.stop()
+
     # --- Фильтры: одна строка на всё приложение ------------------------------
     rooms = filtered_options(frame, "room_type")
     selected_rooms = sidebar.multiselect("Тип комнаты", rooms, default=rooms)
@@ -363,14 +420,19 @@ def main() -> None:
         "Район", districts, default=districts, placeholder="Все районы"
     )
 
-    price_cap = int(frame[PRICE_COLUMN].quantile(Q_HIGH))
-    price_floor = max(0, int(frame[PRICE_COLUMN].quantile(Q_LOW)))
-    price_range = sidebar.slider(
-        "Диапазон предсказанной цены, £",
-        min_value=int(frame[PRICE_COLUMN].min()),
-        max_value=int(frame[PRICE_COLUMN].max()),
-        value=(price_floor, price_cap),
-    )
+    bounds = price_bounds(frame)
+    price_range: tuple[float, float] | None = None
+    if bounds is not None:
+        # По умолчанию выбран весь диапазон: фильтр не должен молча прятать
+        # объявления и расходиться с числом строк в CSV.
+        price_range = sidebar.slider(
+            "Диапазон предсказанной цены, £",
+            min_value=bounds[0],
+            max_value=bounds[1],
+            value=bounds,
+        )
+    else:
+        sidebar.caption("Все объявления с одной ценой — фильтр по диапазону скрыт.")
 
     sidebar.divider()
     sidebar.caption(
@@ -383,15 +445,17 @@ def main() -> None:
         view = view[view["room_type"].isin(selected_rooms)]
     if selected_districts:
         view = view[view["neighbourhood_cleansed"].isin(selected_districts)]
-    view = view[view[PRICE_COLUMN].between(*price_range)]
+    if price_range is not None:
+        view = view[view[PRICE_COLUMN].between(*price_range)]
 
     if view.empty:
         st.info("Под выбранные фильтры не подошло ни одно объявление.")
         st.stop()
 
     # --- Ключевые цифры ------------------------------------------------------
-    base_count = int((view[SAMPLE_COLUMN] == BASE_SAMPLE).sum())
-    new_count = int((view[SAMPLE_COLUMN] == NEW_SAMPLE).sum())
+    counts = sample_counts(view)
+    base_count = counts[BASE_SAMPLE]
+    new_count = counts[NEW_SAMPLE]
     mean_price = float(view[PRICE_COLUMN].mean())
     median_price = float(view[PRICE_COLUMN].median())
 
@@ -415,11 +479,21 @@ def main() -> None:
 
     # --- Сравнение распределений --------------------------------------------
     st.subheader("Распределение предсказанной цены")
-    st.caption(
-        f"Гистограмма обрезана по {price_range[0]}–{price_range[1]} £, "
-        "чтобы редкие дорогие объявления не сжимали основную массу."
-    )
-    st.altair_chart(distribution_chart(view, price_range), width="stretch")
+    clip = chart_clip(view)
+    if clip is not None:
+        st.caption(
+            f"Ось X обрезана по 1–99 перцентилям ({clip[0]:.0f}–{clip[1]:.0f} £), "
+            f"чтобы редкие дорогие объявления не сжимали основную массу. "
+            f"Вне шкалы осталось "
+            f"{int((~view[PRICE_COLUMN].between(*clip)).sum())} объявлений — "
+            "в метриках и таблицах они учтены."
+        )
+        st.altair_chart(distribution_chart(view, clip), width="stretch")
+    else:
+        st.caption(
+            "Все объявления с одной ценой — распределение вырождено, "
+            "поэтому гистограмма не строится."
+        )
 
     st.subheader("Статистики по выборкам")
     summary = describe(view)
@@ -429,10 +503,16 @@ def main() -> None:
     delta_base = summary.loc[summary["Выборка"] == SAMPLE_LABELS[BASE_SAMPLE], "Медиана, £"]
     if not delta_median.empty and not delta_base.empty:
         change = float(delta_median.iloc[0]) - float(delta_base.iloc[0])
-        st.caption(
-            f"Медиана в новой выборке отличается от базовой на "
-            f"{change:+.1f} £ ({change / float(delta_base.iloc[0]) * 100:+.1f}%)."
-        )
+        base_median = float(delta_base.iloc[0])
+        if base_median:
+            st.caption(
+                f"Медиана в новой выборке отличается от базовой на "
+                f"{change:+.1f} £ ({change / base_median * 100:+.1f}%)."
+            )
+        else:
+            st.caption(
+                f"Медиана в новой выборке отличается от базовой на {change:+.1f} £."
+            )
 
     # --- Качество модели (если в CSV есть фактическая цена) -------------------
     metrics_table = quality_metrics(view)
@@ -447,11 +527,12 @@ def main() -> None:
         st.dataframe(metrics_table, hide_index=True, width="stretch")
 
     # --- Второй разрез: тип комнаты -----------------------------------------
-    st.subheader("Цена по типу комнаты")
-    st.caption(
-        "Логарифмическая шкала: разброс цен в разных типах жилья различается на порядки."
-    )
-    st.altair_chart(quantile_chart(view), width="stretch")
+    if "room_type" in view.columns:
+        st.subheader("Цена по типу комнаты")
+        st.caption(
+            "Логарифмическая шкала: разброс цен в разных типах жилья различается на порядки."
+        )
+        st.altair_chart(quantile_chart(view), width="stretch")
 
     # --- Третий разрез: районы ----------------------------------------------
     if "neighbourhood_cleansed" in view.columns:
