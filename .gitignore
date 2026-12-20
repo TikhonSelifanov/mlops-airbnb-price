@@ -16,6 +16,11 @@ models/
 *.pkl
 *.joblib
 model_metadata.json
+# MLflow: трекинг в SQLite (3.x не пишет в каталог mlruns) и артефакты ранов.
+mlflow.db
+mlflow.db-journal
+mlflow.db-wal
+mlflow.db-shm
 mlruns/
 mlartifacts/
 
