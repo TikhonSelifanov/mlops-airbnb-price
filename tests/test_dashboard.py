@@ -24,6 +24,9 @@ from airbnb_price.batch import (
 )
 from airbnb_price.config import GROUP_COLUMN, TARGET_COLUMN
 
+#: Колонка с предсказанной ценой в CSV дашборда.
+PRICE_COLUMN = PREDICTION_COLUMN
+
 
 @pytest.fixture
 def multi_snapshot_frame(synthetic_frame):
@@ -141,6 +144,52 @@ def test_quality_metrics_absent_without_true_prices():
     assert dashboard.quality_metrics(frame) is None
 
 
+def test_price_bounds_rounds_outwards():
+    """int() усекал бы максимум и крайнее объявление выпадало из ползунка."""
+    import app as dashboard
+
+    frame = pd.DataFrame(
+        {SAMPLE_COLUMN: [BASE_SAMPLE, NEW_SAMPLE], PREDICTION_COLUMN: [99.4, 200.7]}
+    )
+    assert dashboard.price_bounds(frame) == (99, 201)
+
+
+def test_price_bounds_absent_without_predictions():
+    import app as dashboard
+
+    frame = pd.DataFrame({SAMPLE_COLUMN: [BASE_SAMPLE], PREDICTION_COLUMN: [float("nan")]})
+    assert dashboard.price_bounds(frame) is None
+
+
+def test_price_bounds_absent_for_a_single_price():
+    """Streamlit требует min_value < max_value, поэтому фильтр скрывается."""
+    import app as dashboard
+
+    frame = pd.DataFrame({SAMPLE_COLUMN: [BASE_SAMPLE], PREDICTION_COLUMN: [100.0]})
+    assert dashboard.price_bounds(frame) is None
+
+
+def test_chart_clip_stays_non_degenerate():
+    """Если у всех объявлений одна цена, домен оси не должен схлопнуться в точку."""
+    import app as dashboard
+
+    frame = pd.DataFrame({SAMPLE_COLUMN: [BASE_SAMPLE], PREDICTION_COLUMN: [100.0]})
+    clip = dashboard.chart_clip(frame)
+    assert clip is not None
+    low, high = clip
+    assert low < high
+    assert low <= 100.0 <= high
+
+
+def test_sample_counts_reports_zero_for_missing_sample():
+    import app as dashboard
+
+    frame = pd.DataFrame(
+        {SAMPLE_COLUMN: [BASE_SAMPLE, BASE_SAMPLE], PREDICTION_COLUMN: [100.0, 200.0]}
+    )
+    assert dashboard.sample_counts(frame) == {BASE_SAMPLE: 2, NEW_SAMPLE: 0}
+
+
 @pytest.fixture
 def predictions_csv(fitted_pipeline, multi_snapshot_frame, tmp_path) -> Path:
     """CSV с предсказаниями — тот же формат, что создаёт batch-скрипт."""
@@ -196,3 +245,94 @@ def test_app_filters_narrow_the_view(predictions_csv, monkeypatch):
 
     assert total_after < total_before
     assert not app.exception
+
+
+def test_app_counts_every_row_of_the_csv(predictions_csv, monkeypatch):
+    """Ползунок диапазона по умолчанию не прячет строки: всего == число в CSV."""
+    from streamlit.testing.v1 import AppTest
+
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    monkeypatch.setenv("PREDICTIONS_PATH", str(predictions_csv))
+
+    app = AppTest.from_file(str(app_path), default_timeout=120).run()
+
+    rows = len(pd.read_csv(predictions_csv))
+    total = int(app.metric[0].value.replace(" ", ""))
+    assert total == rows
+
+
+def _run_app_with_csv(tmp_path, monkeypatch, body: str):
+    """Готовит CSV с указанным содержимым и запускает приложение на нём."""
+    from streamlit.testing.v1 import AppTest
+
+    path = tmp_path / "predictions.csv"
+    path.write_text(body, encoding="utf-8")
+    app_path = Path(__file__).resolve().parents[1] / "app.py"
+    monkeypatch.setenv("PREDICTIONS_PATH", str(path))
+    return AppTest.from_file(str(app_path), default_timeout=120).run(), path
+
+
+def test_app_survives_csv_without_predictions(tmp_path, monkeypatch):
+    """Пустой CSV — предупреждение и команда генерации, а не трейсбек."""
+    app, _ = _run_app_with_csv(
+        tmp_path, monkeypatch, f"{SAMPLE_COLUMN},{PRICE_COLUMN}\n"
+    )
+    assert not app.exception
+    assert app.warning
+    assert "airbnb_price.batch" in app.code[0].value
+
+
+def test_app_survives_csv_with_only_nan_predictions(tmp_path, monkeypatch):
+    app, _ = _run_app_with_csv(
+        tmp_path, monkeypatch, f"{SAMPLE_COLUMN},{PRICE_COLUMN}\n{BASE_SAMPLE},\n{NEW_SAMPLE},\n"
+    )
+    assert not app.exception
+    assert app.warning
+
+
+def test_app_survives_a_single_price(tmp_path, monkeypatch):
+    """Одна цена на всё: ползунок диапазона скрывается, приложение работает."""
+    app, _ = _run_app_with_csv(
+        tmp_path,
+        monkeypatch,
+        f"{SAMPLE_COLUMN},{PRICE_COLUMN}\n{BASE_SAMPLE},100.0\n{NEW_SAMPLE},100.0\n",
+    )
+    assert not app.exception
+    assert not app.error
+    assert len(app.metric) == 4
+    # В этом CSV нет районов, поэтому слайдер «сколько районов» тоже не нужен.
+    assert app.slider == []
+
+
+def test_app_survives_csv_without_room_type(tmp_path, monkeypatch):
+    """Нет колонки room_type — разрез по типам жилья не рисуется."""
+    app, _ = _run_app_with_csv(
+        tmp_path,
+        monkeypatch,
+        f"{SAMPLE_COLUMN},{PRICE_COLUMN}\n{BASE_SAMPLE},100.0\n{NEW_SAMPLE},200.0\n",
+    )
+    assert not app.exception
+    assert not app.error
+    assert len(app.metric) == 4
+
+
+def test_app_survives_missing_new_sample(tmp_path, monkeypatch):
+    """В файле только базовая выборка — вторая метрика показывает ноль."""
+    app, _ = _run_app_with_csv(
+        tmp_path,
+        monkeypatch,
+        f"{SAMPLE_COLUMN},{PRICE_COLUMN}\n{BASE_SAMPLE},100.0\n{BASE_SAMPLE},150.0\n",
+    )
+    assert not app.exception
+    assert int(app.metric[2].value.replace(" ", "")) == 0
+
+
+def test_app_survives_zero_base_median(tmp_path, monkeypatch):
+    """Нулевая медиана базовой выборки не должна давать деление на ноль."""
+    app, _ = _run_app_with_csv(
+        tmp_path,
+        monkeypatch,
+        f"{SAMPLE_COLUMN},{PRICE_COLUMN}\n{BASE_SAMPLE},0.0\n{NEW_SAMPLE},200.0\n",
+    )
+    assert not app.exception
+    assert not app.error
