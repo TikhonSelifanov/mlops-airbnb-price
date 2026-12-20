@@ -52,6 +52,8 @@ uv.lock
 .coverage.*
 htmlcov/
 coverage.xml
+# Отчёт pytest, который CI загружает артефактом (--junitxml=reports/junit.xml).
+reports/
 
 # --- Jupyter ---------------------------------------------------------------
 .ipynb_checkpoints/
