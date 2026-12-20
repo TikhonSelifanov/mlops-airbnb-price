@@ -18,13 +18,17 @@ models
 *.joblib
 mlruns
 mlartifacts
+mlflow.db
+mlflow.db-*
 
-# Ноутбуки и документация не нужны для работы контейнеров.
+# Ноутбуки, дашборд, тесты и документация не нужны для работы контейнеров.
 *.ipynb
 .ipynb_checkpoints
 *.pdf
 README.md
 docs
+tests
+app.py
 
 # Секреты.
 secretkeys.py
