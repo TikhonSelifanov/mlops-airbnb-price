@@ -4,7 +4,9 @@ name: tests
 # ловились до мёржа.
 on:
   push:
-    branches: ["*"]
+    # `**` обязателен: `*` в фильтрах GitHub Actions не матчит `/`, поэтому
+    # `*` пропускал бы ветки вида feature/tests-ci.
+    branches: ["**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
