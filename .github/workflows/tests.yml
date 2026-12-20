@@ -1,0 +1,77 @@
+name: tests
+
+# Запускается на каждый push и на pull request в main, чтобы поломки
+# ловились до мёржа.
+on:
+  push:
+    branches: ["*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Если в ветку прилетел новый коммит, старый прогон отменяется.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+
+    env:
+      # Тесты не должны писать артефакты MLflow в репозиторий и не должны
+      # ждать прогресс-бары загрузки моделей.
+      MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR: "false"
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      # Ключи S3 в CI не нужны: тесты подменяют S3-клиент и читают локальные
+      # CSV. Переменные объявлены, чтобы случайный код не вышел в сеть.
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: ""
+      S3_ENDPOINT_URL: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Для тестов достаточно dev-зависимостей: они включают
+          # requirements.txt и requirements-api.txt.
+          pip install -r requirements-dev.txt
+
+      - name: Show environment
+        run: |
+          python --version
+          python -c "import sklearn, pandas, mlflow, streamlit; print('sklearn', sklearn.__version__, '| pandas', pandas.__version__, '| mlflow', mlflow.__version__, '| streamlit', streamlit.__version__)"
+
+      - name: Run tests
+        # Тесты не требуют Docker, S3, MLflow-сервера и полного обучения:
+        # данных мало (синтетика), S3 подменён, MLflow пишет во временный каталог.
+        run: pytest -q --junitxml=reports/junit.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-report-py${{ matrix.python-version }}
+          path: reports/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
