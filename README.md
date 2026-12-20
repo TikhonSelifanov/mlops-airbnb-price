@@ -98,7 +98,7 @@ $env:AWS_SECRET_ACCESS_KEY="<ваш секрет>"
 │   ├── api.py                 # FastAPI-приложение (контейнер api)
 │   └── serve.py               # запуск uvicorn
 ├── tests/                     # pytest: данные, пайплайн, модель, API, MLflow, дашборд
-├── .github/workflows/tests.yml  # CI: pytest на каждый push и pull request
+├── .github/workflows/tests.yml  # CI: pytest на каждый push и pull request в main
 ├── Dockerfile.train           # образ обучения
 ├── Dockerfile.api             # образ инференса
 ├── compose.yaml               # сервисы train → api, общий volume
@@ -314,13 +314,16 @@ pytest -q
 
 ## CI (GitHub Actions)
 
-`.github/workflows/tests.yml` запускает `pytest` на **каждый push** и на **pull request в
-`main`**:
+`.github/workflows/tests.yml` запускает `pytest` на **каждый push в любую ветку** и на
+**pull request в `main`**:
 
 1. checkout и установка Python 3.12 (с кэшем pip);
 2. `pip install -r requirements-dev.txt`;
 3. `pytest -q --junitxml=reports/junit.xml`;
 4. отчёт прикладывается артефактом (даже при падении).
+
+Фильтр push — `branches: ["**"]`, а не `"*"`: в фильтрах GitHub Actions `*` не матчит
+символ `/`, поэтому `"*"` пропускал бы все ветки вида `feature/...`.
 
 CI не требует Docker, ключей S3, MLflow-сервера и полного обучения: тесты работают на
 синтетических данных, S3 подменён, MLflow пишет во временную SQLite-базу. Статус прогонов
